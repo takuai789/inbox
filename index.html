@@ -191,7 +191,7 @@
   body.typing .fab, body.view-done .fab, body.view-trash .fab, body.view-cold .fab { opacity: 0; pointer-events: none; transform: scale(.6); }
 
   /* トースト（上：キーボードに隠れない） */
-  .toast { position: fixed; left: 50%; bottom: calc(var(--kb, 0px) + var(--safe-bottom) + 96px); transform: translateX(-50%) translateY(12px); opacity: 0; pointer-events: none; background: #1C2235; color: #fff; border-radius: 12px; padding: 10px 10px 10px 16px; font-size: 14px; display: flex; align-items: center; gap: 12px; transition: all .25s; z-index: 50; white-space: nowrap; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+  .toast { position: fixed; left: 50%; bottom: calc(var(--kb, 0px) + var(--safe-bottom) + 96px); transform: translateX(-50%) translateY(12px); opacity: 0; pointer-events: none; background: #1C2235; color: #fff; border-radius: 12px; padding: 10px 10px 10px 16px; font-size: 14px; display: flex; align-items: center; gap: 12px; transition: all .25s; z-index: 80; white-space: nowrap; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
   .toast button { border: 0; background: rgba(255,255,255,.16); color: var(--amber); font: inherit; font-weight: 700; font-size: 13px; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
   .toast button:empty { display: none; }
@@ -226,6 +226,7 @@
   .ed-acts button.on { color: var(--amber); }
   .ed-acts button.on svg path { fill: var(--amber); }
   .ed-acts button.del { color: var(--red); }
+  .ed-acts button.copied { color: #1E9E62; }
   /* 追加パネル（＋で上から出る） */
   .addBg { position: fixed; inset: 0; z-index: 64; background: rgba(0,0,0,.28); opacity: 0; pointer-events: none; transition: opacity .25s; }
   .addBg.show { opacity: 1; pointer-events: auto; }
@@ -337,7 +338,7 @@
   const del = (s, id) => new Promise((res, rej) => { const r = tx(s, 'readwrite').delete(id); r.onsuccess = () => res(); r.onerror = () => rej(r.error); });
 
   // ---------- バージョン（sw.js の CACHE とセットで上げる） ----------
-  const APP_VERSION = '1.16.0';
+  const APP_VERSION = '1.16.1';
 
   // ---------- 状態 ----------
   // item: { id, title, fav, createdAt, updatedAt, status: undefined(=受け箱) | 'done' | 'trash' | 'cold'(凍結), doneAt, trashedAt, coldAt }
@@ -704,7 +705,9 @@
   }
   $('#edCopy').onclick = async () => {
     const v = $('#edText').value.replace(/\s*\n\s*/g, ' ').trim(); if (!v) return;
-    toast(await copyText(v) ? 'コピーしました' : 'コピーできませんでした');
+    const ok = await copyText(v), b = $('#edCopy');
+    toast(ok ? 'コピーしました！' : 'コピーできませんでした');
+    if (ok) { if (!b.dataset.html) b.dataset.html = b.innerHTML; b.innerHTML = '✓ コピーしました！'; b.classList.add('copied'); clearTimeout(b._t); b._t = setTimeout(() => { b.innerHTML = b.dataset.html; b.classList.remove('copied'); }, 1600); }
   };
   // 同じ文字の項目を、INBOX のいちばん上に新しく足す
   $('#edDup').onclick = async () => {
