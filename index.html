@@ -294,6 +294,7 @@
     <textarea id="edText" enterkeyhint="done" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
     <div class="ed-meta" id="edMeta"></div>
     <div class="ed-acts"><button id="edFav"></button><button class="coldb" id="edCold"></button></div>
+    <div class="ed-acts"><button id="edCopy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>文字をコピー</button><button id="edDup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>複製して追加</button></div>
     <button class="ed-trash" id="edTrash">この項目をゴミ箱へ</button>
   </div>
 </div>
@@ -336,7 +337,7 @@
   const del = (s, id) => new Promise((res, rej) => { const r = tx(s, 'readwrite').delete(id); r.onsuccess = () => res(); r.onerror = () => rej(r.error); });
 
   // ---------- バージョン（sw.js の CACHE とセットで上げる） ----------
-  const APP_VERSION = '1.15.0';
+  const APP_VERSION = '1.16.0';
 
   // ---------- 状態 ----------
   // item: { id, title, fav, createdAt, updatedAt, status: undefined(=受け箱) | 'done' | 'trash' | 'cold'(凍結), doneAt, trashedAt, coldAt }
@@ -695,6 +696,25 @@
     const v = $('#edText').value.replace(/\s*\n\s*/g, ' ').trim(); if (v && v !== it.title) { it.title = v; it.updatedAt = Date.now(); }
     it.fav = $('#edFav').classList.contains('on');
     closeEditor(); moveTo(it, statusOf(it) === 'cold' ? 'inbox' : 'cold');
+  };
+  // 文字をクリップボードへ（書き直し中の文字をそのまま）
+  async function copyText(v) {
+    try { await navigator.clipboard.writeText(v); return true; } catch (_) {}
+    try { const ta = document.createElement('textarea'); ta.value = v; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, v.length); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (_) { return false; }
+  }
+  $('#edCopy').onclick = async () => {
+    const v = $('#edText').value.replace(/\s*\n\s*/g, ' ').trim(); if (!v) return;
+    toast(await copyText(v) ? 'コピーしました' : 'コピーできませんでした');
+  };
+  // 同じ文字の項目を、INBOX のいちばん上に新しく足す
+  $('#edDup').onclick = async () => {
+    if (Date.now() - edOpenedAt < 600) return;
+    const src = state.items.find((x) => x.id === edId); if (!src) return;
+    const v = $('#edText').value.replace(/\s*\n\s*/g, ' ').trim(); if (!v) { toast('文字を入れてください'); return; }
+    const now = Date.now();
+    const copy = { id: uid(), title: v, fav: !!src.fav, createdAt: now, updatedAt: now };
+    state.items.push(copy); await put('items', copy);
+    closeEditor(); render(); toast('複製して INBOX に入れました');
   };
   $('#edTrash').onclick = async () => { if ($('#ed').classList.contains('lock') || Date.now() - edOpenedAt < 600) return; const it = state.items.find((x) => x.id === edId); closeEditor(); if (it) moveTo(it, 'trash'); };
   watchIme($('#edText'));
