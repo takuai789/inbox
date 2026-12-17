@@ -195,6 +195,10 @@
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
   .toast button { border: 0; background: rgba(255,255,255,.16); color: var(--amber); font: inherit; font-weight: 700; font-size: 13px; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
   .toast button:empty { display: none; }
+  /* 取り消しボタン付きのお知らせは画面の上に出す（親指で押した場所と離して、見落とさないように） */
+  .toast.top { bottom: auto; top: calc(var(--safe-top) + 70px); transform: translateX(-50%) translateY(-12px); width: max-content; max-width: calc(100% - 24px); white-space: normal; line-height: 1.45; }
+  .toast.top button { flex-shrink: 0; white-space: nowrap; }
+  .toast.top.show { transform: translateX(-50%) translateY(0); }
 
   /* 確認ダイアログ（iPhoneのホーム画面アプリでは confirm が出ないことがあるため自前） */
   .dlgBg { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; z-index: 80; padding: 24px; }
@@ -338,7 +342,7 @@
   const del = (s, id) => new Promise((res, rej) => { const r = tx(s, 'readwrite').delete(id); r.onsuccess = () => res(); r.onerror = () => rej(r.error); });
 
   // ---------- バージョン（sw.js の CACHE とセットで上げる） ----------
-  const APP_VERSION = '1.16.1';
+  const APP_VERSION = '1.17.0';
 
   // ---------- 状態 ----------
   // item: { id, title, fav, createdAt, updatedAt, status: undefined(=受け箱) | 'done' | 'trash' | 'cold'(凍結), doneAt, trashedAt, coldAt }
@@ -806,7 +810,8 @@
   let toastT = 0;
   function toast(msg, label, fn) {
     const t = $('#toast'); t.querySelector('span').textContent = msg;
-    const b = t.querySelector('button'); b.textContent = label || ''; b.onclick = fn ? () => { t.classList.remove('show'); fn(); } : null;
+    const b = t.querySelector('button'); b.textContent = label || '';
+    t.classList.toggle('top', !!fn); b.onclick = fn ? () => { t.classList.remove('show'); fn(); } : null;
     t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), fn ? 5000 : 2200);
   }
   function askDelete(msg) {
