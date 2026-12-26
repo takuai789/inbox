@@ -253,6 +253,7 @@
   .sgroup { background: var(--card); border-radius: 12px; overflow: hidden; }
   .sgroup button { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 15px; color: var(--accent); padding: 14px 16px; cursor: pointer; }
   .sgroup button + button { border-top: .5px solid var(--sep); }
+  .sgroup.half { display: grid; grid-template-columns: 1fr 1fr; } .sgroup.half button { text-align: center; } .sgroup.half button + button { border-top: 0; border-left: .5px solid var(--sep); }
   .snote { font-size: 12px; color: var(--secondary); line-height: 1.7; margin: 10px 4px 0; }
   .snote.due { color: #B4651A; font-weight: 700; }
   #versionLabel { text-align: center; font-size: 12px; color: var(--tertiary); margin-top: 14px; }
@@ -314,6 +315,9 @@
     <button id="exportBtn">データを書き出す（バックアップ）</button>
     <button id="importBtn">データを取り込む</button>
   </div>
+  <div class="slabel" style="margin-top:16px">番号つきの一覧を書き出す</div>
+  <div class="seg" id="lsScope" style="margin:0 0 8px"><button data-s="inbox">受け箱だけ</button><button data-s="all">COLD・完了も</button></div>
+  <div class="sgroup half"><button id="lsPdf">PDF</button><button id="lsMd">mdファイル</button></div>
   <input type="file" id="importFile" accept="application/json,.json" hidden />
   <p class="snote" id="bkNote"></p>
   <p class="snote">右下の ＋ で追加。たまってきたら「🗂 棚卸し」で古い順に1件ずつ見直せます。項目をダブルタップするか右にスワイプで完了。熱が冷めたものは長押しから ❄ COLD に凍結（COLDでダブルタップすると解凍）、左にスワイプでゴミ箱。長押しすると書き直せます。何行かまとめて貼りつけると、1行ずつ別の項目になります。</p>
@@ -342,15 +346,33 @@
   const del = (s, id) => new Promise((res, rej) => { const r = tx(s, 'readwrite').delete(id); r.onsuccess = () => res(); r.onerror = () => rej(r.error); });
 
   // ---------- バージョン（sw.js の CACHE とセットで上げる） ----------
-  const APP_VERSION = '1.17.0';
+  const APP_VERSION = '1.18.0';
 
   // ---------- 状態 ----------
-  // item: { id, title, fav, createdAt, updatedAt, status: undefined(=受け箱) | 'done' | 'trash' | 'cold'(凍結), doneAt, trashedAt, coldAt }
+  // item: { id, no（通し番号。一度付いたら変わらない）, title, fav, createdAt, updatedAt, status: undefined(=受け箱) | 'done' | 'trash' | 'cold'(凍結), doneAt, trashedAt, coldAt }
   const state = { items: [], filter: 'all', view: 'inbox', editing: null, editCaret: null, sort: (() => { try { return localStorage.getItem('inbox.sort') === 'old' ? 'old' : 'new'; } catch (_) { return 'new'; } })() };
   let freshId = null;
   const FILTER_KEY = 'inbox.filter';
   try { if (localStorage.getItem(FILTER_KEY) === 'fav') state.filter = 'fav'; } catch (e) {}
-  async function loadAll() { state.items = await getAll('items'); }
+  async function loadAll() { state.items = await getAll('items'); await ensureNos(); }
+  // ---------- 通し番号（画面には出さず、書き出した一覧と書き直す画面で使う） ----------
+  // 登録した順に1から。消した番号は使い回さない。
+  const NO_KEY = 'inbox.nextNo';
+  function nextNo() {
+    let n = 1; try { n = Number(localStorage.getItem(NO_KEY)) || 1; } catch (_) {}
+    for (const i of state.items) if (i.no >= n) n = i.no + 1;
+    return n;
+  }
+  function keepNo(n) { try { localStorage.setItem(NO_KEY, String(n)); } catch (_) {} }
+  async function ensureNos() {
+    const used = new Set(), need = [];
+    for (const i of [...state.items].sort((a, b) => a.createdAt - b.createdAt)) {
+      if (Number.isInteger(i.no) && i.no > 0 && !used.has(i.no)) used.add(i.no); else need.push(i);
+    }
+    let n = nextNo();
+    for (const i of need) { i.no = n++; await put('items', i); }
+    keepNo(n);
+  }
   const statusOf = (i) => i.status === 'done' ? 'done' : i.status === 'trash' ? 'trash' : i.status === 'cold' ? 'cold' : 'inbox';
   const whenOf = (i, view) => view === 'done' ? (i.doneAt || i.updatedAt) : view === 'trash' ? (i.trashedAt || i.updatedAt) : view === 'cold' ? (i.coldAt || i.updatedAt) : i.createdAt;
 
@@ -528,8 +550,9 @@
     input.value = ''; syncBtn();
     if (!lines.length) return;
     let now = Date.now(), last = null;
+    let no = nextNo(); keepNo(no + lines.length);
     for (const title of lines) {
-      const it = { id: uid(), title, fav: state.filter === 'fav', createdAt: now, updatedAt: now };
+      const it = { id: uid(), no: no++, title, fav: state.filter === 'fav', createdAt: now, updatedAt: now };
       now++; state.items.push(it); await put('items', it); last = it;
     }
     freshId = last.id; render(); freshId = null;
@@ -667,7 +690,7 @@
   function renderEdFav(on) { $('#edFav').classList.toggle('on', on); $('#edFav').innerHTML = STAR + (on ? 'お気に入り' : 'お気に入りにする'); }
   const fullDT = (t) => { if (!t) return ''; const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + '（' + '日月火水木金土'[d.getDay()] + '）' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); };
   function metaHTML(it) {
-    const st = statusOf(it), rows = ['登録　' + fullDT(it.createdAt)];
+    const st = statusOf(it), rows = ['番号　' + it.no, '登録　' + fullDT(it.createdAt)];
     if (st === 'done' && it.doneAt) rows.push('完了　' + fullDT(it.doneAt));
     if (st === 'cold' && it.coldAt) rows.push('凍結　' + fullDT(it.coldAt));
     if (st === 'trash' && it.trashedAt) rows.push('ゴミ箱へ　' + fullDT(it.trashedAt));
@@ -719,7 +742,8 @@
     const src = state.items.find((x) => x.id === edId); if (!src) return;
     const v = $('#edText').value.replace(/\s*\n\s*/g, ' ').trim(); if (!v) { toast('文字を入れてください'); return; }
     const now = Date.now();
-    const copy = { id: uid(), title: v, fav: !!src.fav, createdAt: now, updatedAt: now };
+    const no = nextNo(); keepNo(no + 1);
+    const copy = { id: uid(), no, title: v, fav: !!src.fav, createdAt: now, updatedAt: now };
     state.items.push(copy); await put('items', copy);
     closeEditor(); render(); toast('複製して INBOX に入れました');
   };
@@ -895,7 +919,7 @@
   function doExport() { $('#exportBtn').click(); }
   const SCHEMA = 'inbox.v1';
   $('#exportBtn').addEventListener('click', async () => {
-    const data = { schema: SCHEMA, exportedAt: new Date().toISOString(), items: state.items };
+    const data = { schema: SCHEMA, exportedAt: new Date().toISOString(), nextNo: nextNo(), items: state.items };
     if (await bkSave('INBOX', JSON.stringify(data, null, 2)) !== 'ok') return;
     try { localStorage.setItem(BK_KEY, String(Date.now())); } catch (e) {}
     renderSheet(); render(); toast('書き出しました');
@@ -906,14 +930,104 @@
     try {
       const data = JSON.parse(await f.text());
       if (data.schema !== SCHEMA) { toast('INBOXのデータではないようです'); return; }
-      const byId = new Map(state.items.map((x) => [x.id, x])); let n = 0;
-      for (const it of (data.items || [])) { const l = byId.get(it.id); if (!l || (it.updatedAt || 0) > (l.updatedAt || 0)) { await put('items', it); n++; } }
+      const byId = new Map(state.items.map((x) => [x.id, x])), nos = new Set(state.items.map((x) => x.no)); let n = 0;   // 番号が重なったら手元を優先
+      if (data.nextNo > nextNo()) keepNo(data.nextNo);
+      for (const it of (data.items || [])) { const l = byId.get(it.id); if (l && l.no) it.no = l.no; else if (nos.has(it.no)) delete it.no; if (!l || (it.updatedAt || 0) > (l.updatedAt || 0)) { await put('items', it); n++; } }
       await loadAll(); render(); closeSheet(); toast(n + '件 取り込みました');
     } catch (err) { toast('取り込めませんでした'); }
   });
 
+  // ---------- 番号つきの一覧（PDF / md） ----------
+  let lsScope = 'inbox';
+  $('#lsScope').addEventListener('click', (e) => { const b = e.target.closest('[data-s]'); if (b) { lsScope = b.dataset.s; renderScope(); } });
+  function renderScope() { document.querySelectorAll('#lsScope button').forEach((b) => b.classList.toggle('on', b.dataset.s === lsScope)); }
+  const ymdS = (t) => { const d = new Date(t); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); };
+  // ゴミ箱は入れない。番号の小さい順
+  function listSections() {
+    return [['inbox', '受け箱'], ['cold', 'COLD'], ['done', '完了']].filter(([k]) => k === 'inbox' || lsScope === 'all')
+      .map(([k, name]) => ({ name, items: state.items.filter((i) => statusOf(i) === k).sort((a, b) => a.no - b.no) })).filter((x) => x.items.length);
+  }
+  function listMd(secs) {
+    const n = secs.reduce((a, x) => a + x.items.length, 0);
+    return '# INBOX 一覧\n\n書き出した日：' + ymdS(Date.now()) + '　全' + n + '件\n' + secs.map((x) => '\n## ' + x.name + '（' + x.items.length + '件）\n\n'
+      + x.items.map((i) => '- **#' + i.no + '** ' + (i.fav ? '★ ' : '') + i.title.replace(/</g, '\\<') + '（' + ymdS(i.createdAt) + '）').join('\n') + '\n').join('');
+  }
+  // PDFは、A4のページを画像で描いてまとめる（iPhoneでも文字化けせず、通信もいらない）
+  function listPages(secs) {
+    const W = 1240, H = 1754, M = 96, NO = 96, DT = 170, LH = 40, F = '-apple-system, "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif';
+    const pages = []; let c, y;
+    const font = (px, w) => { c.font = (w || 400) + ' ' + px + 'px ' + F; };
+    const text = (t, x, yy, color, align) => { c.fillStyle = color; c.textAlign = align || 'left'; c.fillText(t, x, yy); };
+    const page = () => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.textBaseline = 'alphabetic'; pages.push(cv); y = M; };
+    const wrap = (t, w) => { const out = []; let l = ''; for (const ch of t) { if (l && !'、。，．・）」』】！？ー,.)!?'.includes(ch) && c.measureText(l + ch).width > w) { out.push(l); l = ch.trim() ? ch : ''; } else l += ch; } if (l) out.push(l); return out; };
+    page();
+    font(44, 700); text('INBOX 一覧', M, y + 40, '#1C1C1E');
+    font(22); text(ymdS(Date.now()) + '　全' + secs.reduce((a, x) => a + x.items.length, 0) + '件', W - M, y + 36, '#77777d', 'right');
+    y += 84;
+    for (const s of secs) {
+      const head = (more) => { font(27, 700); text(s.name + '（' + s.items.length + '件）' + (more ? 'つづき' : ''), M, y + 34, '#2E3A59'); y += 50; c.fillStyle = '#2E3A59'; c.fillRect(M, y, W - M * 2, 3); y += 6; };
+      if (y > H - M - 240) page();
+      head(false);
+      for (const i of s.items) {
+        font(26); const lines = wrap((i.fav ? '★ ' : '') + i.title, W - M * 2 - NO - DT - 28);
+        let k = 0;
+        while (k < lines.length) {
+          const room = Math.floor((H - M - 40 - y - 24) / LH);
+          if (room < Math.min(2, lines.length - k)) { page(); head(true); continue; }
+          const part = lines.slice(k, k + room);
+          if (k === 0) { font(26, 700); text(String(i.no), M + NO - 22, y + 38, '#2E3A59', 'right'); font(20); text(ymdS(i.createdAt), W - M, y + 37, '#8a8a90', 'right'); }
+          font(26); part.forEach((t, j) => text(t, M + NO, y + 38 + j * LH, '#1C1C1E'));
+          y += part.length * LH + 20; k += part.length;
+        }
+        c.fillStyle = '#dedee3'; c.fillRect(M, y, W - M * 2, 1.5); y += 2;
+      }
+      y += 36;
+    }
+    pages.forEach((cv, n) => { c = cv.getContext('2d'); font(20); text((n + 1) + ' / ' + pages.length, W / 2, H - 48, '#8a8a90', 'center'); });
+    return pages;
+  }
+  function pdfBlob(pages) {
+    const enc = new TextEncoder(), parts = [], at = []; let len = 0;
+    const add = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+    const obj = (n, f) => { at[n] = len; add(n + ' 0 obj\n'); f(); add('\nendobj\n'); };
+    add('%PDF-1.4\n');
+    obj(1, () => add('<< /Type /Catalog /Pages 2 0 R >>'));
+    obj(2, () => add('<< /Type /Pages /Count ' + pages.length + ' /Kids [' + pages.map((_, i) => (3 + i * 3) + ' 0 R').join(' ') + '] >>'));
+    pages.forEach((cv, i) => {
+      const n = 3 + i * 3, bin = atob(cv.toDataURL('image/jpeg', 0.9).split(',')[1]), img = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+      const draw = 'q 595 0 0 842 0 0 cm /I Do Q';
+      obj(n, () => add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /I ' + (n + 1) + ' 0 R >> >> /Contents ' + (n + 2) + ' 0 R >>'));
+      obj(n + 1, () => { add('<< /Type /XObject /Subtype /Image /Width ' + cv.width + ' /Height ' + cv.height + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + img.length + ' >>\nstream\n'); add(img); add('\nendstream'); });
+      obj(n + 2, () => add('<< /Length ' + draw.length + ' >>\nstream\n' + draw + '\nendstream'));
+      cv.width = cv.height = 0;
+    });
+    const x = len, total = at.length;
+    add('xref\n0 ' + total + '\n0000000000 65535 f \n' + at.slice(1).map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + x + '\n%%EOF');
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+  async function saveList(blob, ext) {
+    const name = bkName('INBOX一覧').replace(/json$/, ext);
+    if (navigator.maxTouchPoints > 0) {
+      try {
+        const file = new File([blob], name, { type: blob.type });
+        if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+      } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast('一覧を書き出しました');
+  }
+  function exportList(kind) {
+    const secs = listSections();
+    if (!secs.length) { toast('書き出すものがありません'); return; }
+    try { saveList(kind === 'md' ? new Blob([listMd(secs)], { type: 'text/markdown' }) : pdfBlob(listPages(secs)), kind); }
+    catch (_) { toast('書き出せませんでした'); }
+  }
+  $('#lsMd').addEventListener('click', () => exportList('md'));
+  $('#lsPdf').addEventListener('click', () => exportList('pdf'));
+
   // ---------- 設定シート ----------
-  function renderSheet() { const n = $('#bkNote'); n.textContent = bkText(); n.classList.toggle('due', bkDue() && state.items.length > 0); $('#versionLabel').textContent = 'v' + APP_VERSION; renderThemes(); }
+  function renderSheet() { renderScope(); const n = $('#bkNote'); n.textContent = bkText(); n.classList.toggle('due', bkDue() && state.items.length > 0); $('#versionLabel').textContent = 'v' + APP_VERSION; renderThemes(); }
   function openSheet() { renderSheet(); input.blur(); $('#sheetBg').classList.add('show'); $('#sheet').classList.add('show'); }
   function closeSheet() { $('#sheetBg').classList.remove('show'); $('#sheet').classList.remove('show'); }
   $('#sheetBg').addEventListener('click', closeSheet);
