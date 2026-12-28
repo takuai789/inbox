@@ -73,6 +73,7 @@
   .emptyTrash:disabled { opacity: .3; }
 
   /* すべて / ★ */
+  #seg { grid-template-columns: repeat(3, 1fr); }
   .seg { margin: 4px 16px 12px; display: grid; grid-template-columns: 1fr 1fr; background: rgba(118,118,128,.12); border-radius: 9px; padding: 2px; }
   .seg button { border: 0; background: none; font-family: inherit; font-size: 13.5px; font-weight: 500; color: var(--ink); padding: 6px 0; border-radius: 7px; cursor: pointer; }
   .seg button.on { background: var(--card); font-weight: 600; box-shadow: 0 3px 8px rgba(0,0,0,.08), 0 1px 1px rgba(0,0,0,.04); }
@@ -129,6 +130,12 @@
   /* 一覧 */
   .list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 16px calc(var(--kb, 0px) + var(--safe-bottom) + 90px); }
   .vhint { font-size: 13px; color: var(--secondary); margin: 0 4px 10px; line-height: 1.6; }
+  /* 月べつ */
+  .mpick { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center; background: var(--card); border-radius: 12px; margin-bottom: 8px; }
+  .mpick button { border: 0; background: none; color: var(--accent); height: 48px; display: grid; place-items: center; cursor: pointer; } .mpick button:disabled { color: var(--tertiary); opacity: .5; } .mpick button svg { width: 20px; height: 20px; }
+  .mpick label { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 48px; font-size: 16.5px; font-weight: 700; color: var(--ink); white-space: nowrap; } .mpick label small { font-size: 13px; font-weight: 500; color: var(--secondary); } .mpick label svg { width: 13px; height: 13px; color: var(--accent); }
+  .mpick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font: inherit; font-size: 16px; cursor: pointer; }
+  .sortbar.mon { margin: 0 4px 6px; align-items: center; } .sortbar.mon span { font-size: 12.5px; color: var(--secondary); }
   .day { font-size: 13px; font-weight: 600; color: var(--secondary); margin: 18px 16px 6px; display: flex; gap: 8px; }
   .day:first-child, .vhint + .day { margin-top: 2px; }
   .group { background: var(--card); border-radius: 12px; overflow: hidden; }
@@ -270,6 +277,7 @@
   <div class="seg" id="seg">
     <button data-f="all" class="on">すべて</button>
     <button data-f="fav"><span class="st">★</span> お気に入り</button>
+    <button data-f="month">月べつ</button>
   </div>
   <div class="list" id="list"></div>
 </div>
@@ -346,11 +354,11 @@
   const del = (s, id) => new Promise((res, rej) => { const r = tx(s, 'readwrite').delete(id); r.onsuccess = () => res(); r.onerror = () => rej(r.error); });
 
   // ---------- バージョン（sw.js の CACHE とセットで上げる） ----------
-  const APP_VERSION = '1.18.1';
+  const APP_VERSION = '1.19.0';
 
   // ---------- 状態 ----------
   // item: { id, no（通し番号。一度付いたら変わらない）, title, fav, createdAt, updatedAt, status: undefined(=受け箱) | 'done' | 'trash' | 'cold'(凍結), doneAt, trashedAt, coldAt }
-  const state = { items: [], filter: 'all', view: 'inbox', editing: null, editCaret: null, sort: (() => { try { return localStorage.getItem('inbox.sort') === 'old' ? 'old' : 'new'; } catch (_) { return 'new'; } })() };
+  const state = { items: [], filter: 'all', month: '', view: 'inbox', editing: null, editCaret: null, sort: (() => { try { return localStorage.getItem('inbox.sort') === 'old' ? 'old' : 'new'; } catch (_) { return 'new'; } })() };
   let freshId = null;
   const FILTER_KEY = 'inbox.filter';
   try { if (localStorage.getItem(FILTER_KEY) === 'fav') state.filter = 'fav'; } catch (e) {}
@@ -404,6 +412,7 @@
     trash: { right: '↩ 戻す', left: '完全に削除' },
     cold: { right: '♨ 解凍', left: 'ゴミ箱' },
   };
+  const SORT_BTN = () => '<button id="sortBtn" aria-label="並び順を切りかえ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"/></svg>' + (state.sort === 'old' ? '古い順' : '新しい順') + '</button>';
   function counts() {
     const c = { inbox: 0, fav: 0, done: 0, trash: 0, cold: 0 };
     for (const i of state.items) { const s = statusOf(i); c[s]++; if (s === 'inbox' && i.fav) c.fav++; }
@@ -426,6 +435,22 @@
         + '<div class="ttl"><h1>' + (isDone ? '完了' : state.view === 'cold' ? 'COLD' : 'ゴミ箱') + '</h1><span class="count">' + (c[state.view] ? c[state.view] + '件' : '') + '</span></div>';
     }
   }
+  // ---------- 月べつ（その月に入れたもの。受け箱・完了・COLD。ゴミ箱は入れない） ----------
+  const ymOf = (ts) => { const d = new Date(ts); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+  const ymName = (k) => +k.slice(0, 4) + '年' + +k.slice(5) + '月';
+  function monthTop(list) {
+    const n = {}; for (const i of state.items) if (statusOf(i) !== 'trash') { const k = ymOf(i.createdAt); n[k] = (n[k] || 0) + 1; }
+    const keys = [...new Set([...Object.keys(n), state.month, ymOf(Date.now())])].sort().reverse(), at = keys.indexOf(state.month);
+    const nav = (k, l, p) => '<button data-ym="' + (k || '') + '"' + (k ? '' : ' disabled') + ' aria-label="' + l + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + p + '"/></svg></button>';
+    const c = (st) => list.filter((i) => statusOf(i) === st).length;
+    return '<div class="mpick">' + nav(keys[at + 1], '前の月', 'M15 5l-7 7 7 7')
+      + '<label>' + ymName(state.month) + '<small>' + (n[state.month] || 0) + '件</small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg><select id="ymSel" aria-label="年月をえらぶ">' + keys.map((k) => '<option value="' + k + '"' + (k === state.month ? ' selected' : '') + '>' + ymName(k) + '（' + (n[k] || 0) + '件）</option>').join('') + '</select></label>'
+      + nav(keys[at - 1], '次の月', 'M9 5l7 7-7 7') + '</div>'
+      + (list.length ? '<div class="sortbar mon"><span>' + [['受け箱', c('inbox')], ['完了', c('done')], ['COLD', c('cold')]].filter((x) => x[1]).map((x) => x[0] + ' ' + x[1]).join('・') + '</span>' + (list.length > 1 ? SORT_BTN() : '') + '</div>' : '');
+  }
+  function pickMonth(k) { if (!k) return; state.month = k; render(); $('#list').scrollTop = 0; }
+  $('#list').addEventListener('change', (e) => { if (e.target.id === 'ymSel') pickMonth(e.target.value); });
+  $('#list').addEventListener('click', (e) => { const b = e.target.closest('[data-ym]'); if (b) pickMonth(b.dataset.ym); });
   // 完了した日の「翌日の終わり」まで受け箱に表示しておく（＝きのう・きょう完了したもの）
   function lingers(i) {
     if (statusOf(i) !== 'done') return false;
@@ -436,39 +461,41 @@
     document.body.className = 'view-' + state.view + (document.body.classList.contains('typing') ? ' typing' : '');
     renderTop();
     document.querySelectorAll('#seg button').forEach((b) => b.classList.toggle('on', b.dataset.f === state.filter));
-    const v = state.view;
-    let list = state.items.filter((i) => statusOf(i) === v || (v === 'inbox' && lingers(i)));
+    const v = state.view, mon = v === 'inbox' && state.filter === 'month';
+    if (mon && !state.month) state.month = ymOf(Date.now());
+    let list = mon ? state.items.filter((i) => statusOf(i) !== 'trash' && ymOf(i.createdAt) === state.month) : state.items.filter((i) => statusOf(i) === v || (v === 'inbox' && lingers(i)));
     if (v === 'inbox' && state.filter === 'fav') list = list.filter((i) => i.fav);
     list.sort((a, b) => state.sort === 'old' ? whenOf(a, v) - whenOf(b, v) : whenOf(b, v) - whenOf(a, v));
     const box = $('#list');
     let html = v === 'done' ? '<p class="vhint">完了したものです。○ を押すか右にスワイプで受け箱に戻せます。</p>'
       : v === 'trash' ? '<p class="vhint">右にスワイプか ↩ で受け箱に戻せます。左にスワイプで完全に削除。</p>'
       : v === 'cold' ? '<p class="vhint">❄ ゴミにするほどではないけど、熱が冷めたアイデアの冷凍庫です。また気になったら、ダブルタップか右にスワイプで解凍（受け箱に戻す）できます。</p>' : '';
+    if (mon) html += monthTop(list);
     if (!list.length) {
-      box.innerHTML = html + (v === 'done' ? '<div class="empty"><b>✓</b>完了したものは まだありません。<br>受け箱で 右にスワイプすると ここに入ります。</div>'
+      box.innerHTML = html + (mon ? '<div class="empty"><b>📅</b>この月に入れたものはありません。</div>' : (v === 'done' ? '<div class="empty"><b>✓</b>完了したものは まだありません。<br>受け箱で 右にスワイプすると ここに入ります。</div>'
         : v === 'trash' ? '<div class="empty"><b>🗑</b>ゴミ箱は からっぽです。</div>'
         : v === 'cold' ? '<div class="empty"><b>❄</b>COLD は からっぽです。<br>受け箱の項目を長押しして「COLD に入れる」で、ここに凍結できます。</div>'
         : state.filter === 'fav' ? '<div class="empty"><b>☆</b>お気に入りはまだありません。<br>行の右の ☆ をタップすると入ります。</div>'
-        : '<div class="empty"><b>📥</b>なんでも、ここに放りこもう。<br>右下の ＋ から書いて、改行で追加。<small>ダブルタップで完了・長押しで書き直し・左にスワイプでゴミ箱</small></div>');
+        : '<div class="empty"><b>📥</b>なんでも、ここに放りこもう。<br>右下の ＋ から書いて、改行で追加。<small>ダブルタップで完了・長押しで書き直し・左にスワイプでゴミ箱</small></div>'));
       return;
     }
-    if (v === 'inbox' && bkNudge()) {
+    if (v === 'inbox' && !mon && bkNudge()) {
       const t = bkLast(), d = t ? Math.floor((Date.now() - t) / 86400000) : 0;
       html += '<div class="bknudge"><span class="bi">💾</span><span class="bt">' + (t ? '前回のバックアップから' + d + '日たちました' : 'まだバックアップしていません') + '<small>2日に1回、書き出しておくと安心です</small></span><button class="bgo" id="bkGo">書き出す</button><button class="bx" id="bkLater" aria-label="今日はあとで">✕</button></div>';
     }
-    if (list.length > 1) html += '<div class="sortbar">' + (v === 'inbox' ? '<button id="tanaBtn">🗂 棚卸し</button>' : '<span></span>') + '<button id="sortBtn" aria-label="並び順を切りかえ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"/></svg>' + (state.sort === 'old' ? '古い順' : '新しい順') + '</button></div>';
+    if (list.length > 1 && !mon) html += '<div class="sortbar">' + (v === 'inbox' ? '<button id="tanaBtn">🗂 棚卸し</button>' : '<span></span>') + SORT_BTN() + '</div>';
     let cur = null;
     const sw = SWIPE[v];
     for (const it of list) {
-      const b = bucketOf(whenOf(it, v));
-      if (b !== cur) { if (cur !== null) html += '</div>'; html += '<div class="day">' + b + '</div><div class="group">'; cur = b; }
+      const b = mon ? state.month : bucketOf(whenOf(it, v)), st = statusOf(it);
+      if (b !== cur) { if (cur !== null) html += '</div>'; html += (mon ? '' : '<div class="day">' + b + '</div>') + '<div class="group">'; cur = b; }
       const right = v === 'inbox'
-        ? '<button class="star" aria-label="お気に入り">' + STAR + '</button>'
+        ? (mon ? '<span class="when">' + (st === 'cold' ? '❄ ' : '') + md(it.createdAt) + '</span>' : '') + '<button class="star" aria-label="お気に入り">' + STAR + '</button>'
         : v === 'done' || v === 'cold' ? '<span class="when">' + md(whenOf(it, v)) + '</span>'
         : '<span class="when">' + md(whenOf(it, v)) + '</span><button class="undo" aria-label="受け箱に戻す">' + UNDO + '</button>';
-      const left = v === 'trash' ? '' : '<button class="chk" aria-label="' + (v === 'cold' ? '解凍' : v === 'done' ? '受け箱に戻す' : '完了') + '">' + CHECK + '</button>';
-      html += '<div class="row' + (it.id === freshId ? ' fresh' : '') + (it.fav ? ' fav' : '') + (v !== 'inbox' ? ' ' + v : statusOf(it) === 'done' ? ' done linger' : '') + '" data-id="' + it.id + '">'
-        + '<div class="bg"><span class="l">' + sw.right + '</span><span class="r">' + sw.left + '</span></div><div class="inner">' + left
+      const left = v === 'trash' ? '' : '<button class="chk" aria-label="' + (st === 'cold' ? '解凍' : st === 'done' ? '受け箱に戻す' : '完了') + '">' + CHECK + '</button>';
+      html += '<div class="row' + (it.id === freshId ? ' fresh' : '') + (it.fav ? ' fav' : '') + (v !== 'inbox' ? ' ' + v : statusOf(it) === 'done' ? ' done linger' : '') + '" data-id="' + it.id + '"' + (st !== 'inbox' && (v !== 'inbox' || mon) ? ' data-back="1"' : '') + '>'
+        + '<div class="bg"><span class="l">' + (mon ? SWIPE[st] : sw).right + '</span><span class="r">' + sw.left + '</span></div><div class="inner">' + left
         + (state.editing === it.id ? '<textarea class="edit" rows="1" enterkeyhint="done" autocomplete="off" autocorrect="off" spellcheck="false">' + esc(it.title) + '</textarea>' : '<div class="t">' + esc(it.title) + '</div>')
         + right + '</div></div>';
     }
@@ -537,6 +564,7 @@
   let addedN = 0;
   function openAdd() {
     if (state.view !== 'inbox') go('inbox');
+    if (state.filter === 'month') { state.month = ymOf(Date.now()); render(); }   // 足したものが見えるように今月へ
     addedN = 0; $('#addNote').textContent = '改行（送信）で追加。続けて何件でも入れられます';
     $('#addBg').classList.add('show'); $('#addPanel').classList.add('show');
     input.focus({ preventScroll: true });
@@ -641,7 +669,7 @@
     if (longFired) { longFired = false; return; }
     if (!e.target.closest('.star') && state.view !== 'trash') {
       if (state.view === 'done') { moveTo(it, 'inbox'); return; }
-      const toWhere = state.view === 'cold' || statusOf(it) === 'done' ? 'inbox' : 'done';
+      const toWhere = statusOf(it) !== 'inbox' ? 'inbox' : 'done';
       // 完了はダブルタップ（うっかり押しを防ぐ）。1回目は「もう一度で完了」の印だけ
       if (armedId !== it.id) {
         disarm(); armedId = it.id; row.classList.add('armed');
@@ -808,7 +836,7 @@
       if (mode === 'h') {
         swipeMoved = true; dx = mx;
         row.classList.toggle('sw-right', dx > 0); row.classList.toggle('sw-left', dx < 0);
-        row.classList.toggle('back', state.view !== 'inbox');
+        row.classList.toggle('back', !!row.dataset.back);
         inner.style.transform = 'translateX(' + dx + 'px)';
       }
     });
@@ -820,7 +848,7 @@
         inn.style.transform = 'translateX(' + (dx > 0 ? 110 : -110) + '%)';
         const v = state.view;
         setTimeout(() => {
-          if (dx > 0) moveTo(it, v === 'inbox' && statusOf(it) !== 'done' ? 'done' : 'inbox');
+          if (dx > 0) moveTo(it, statusOf(it) === 'inbox' ? 'done' : 'inbox');
           else if (v === 'trash') purge(it);
           else moveTo(it, 'trash');
         }, 170);
@@ -846,9 +874,10 @@
     });
   }
 
-  // ---------- すべて / お気に入り ----------
+  // ---------- すべて / お気に入り / 月べつ ----------
   $('#seg').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.f === 'month' && state.filter !== 'month') state.month = ymOf(Date.now());
     state.filter = b.dataset.f; try { localStorage.setItem(FILTER_KEY, state.filter); } catch (_) {}
     render(); $('#list').scrollTop = 0;
   });
